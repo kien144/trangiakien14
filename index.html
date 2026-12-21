@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Block World - Mini Minecraft</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;background:#18212b;color:#fff;font:15px system-ui,Arial;display:grid;place-items:center;min-height:100vh}
+  .wrap{width:min(100vw,1000px);padding:14px}
+  h1{font-size:22px;margin:0 0 8px}.help{color:#cbd5e1;margin:0 0 10px;line-height:1.5}
+  canvas{display:block;width:100%;height:auto;border:3px solid #334155;border-radius:10px;background:#8ed6ff;image-rendering:pixelated;cursor:crosshair}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+  .slot{border:2px solid #64748b;background:#263445;border-radius:7px;padding:8px 11px;min-width:90px}
+  .slot.active{border-color:#facc15;background:#405064}.swatch{display:inline-block;width:13px;height:13px;margin-right:6px;vertical-align:-2px;border:1px solid #ffffff66}
+  button{border:0;border-radius:7px;padding:9px 13px;background:#16a34a;color:white;font-weight:700;cursor:pointer}button:hover{background:#15803d}
+  .tip{font-size:13px;color:#cbd5e1;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🧱 BLOCK WORLD — Mini Minecraft 2D</h1>
+  <p class="help">Khám phá thế giới khối vuông, đào đất/đá/gỗ và xây công trình của riêng bạn.</p>
+  <canvas id="game" width="960" height="540"></canvas>
+  <div class="bar" id="hotbar"></div>
+  <div class="bar">
+    <button id="newWorld">Tạo thế giới mới</button>
+    <button id="save">Lưu thế giới</button>
+    <button id="load">Tải thế giới</button>
+  </div>
+  <div class="tip">Di chuyển: A/D hoặc ←/→ · Nhảy: W / Space / ↑ · Đào: chuột trái · Đặt khối: chuột phải · Chọn khối: phím 1–5</div>
+</div>
+<script>
+(() => {
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const TS=30, W=100, H=50, hotbar=document.getElementById('hotbar');
+const blocks=[
+ {name:'Cỏ',color:'#58a83d',edge:'#397b2d'},
+ {name:'Đất',color:'#98633d',edge:'#70452d'},
+ {name:'Đá',color:'#858d98',edge:'#606975'},
+ {name:'Gỗ',color:'#a96d35',edge:'#75451f'},
+ {name:'Lá',color:'#287c3b',edge:'#19552a'}
+];
+let world=[],player={x:8*TS,y:10*TS,vx:0,vy:0,w:19,h:27,onGround:false},camX=0,camY=0,selected=0,inventory=[12,30,12,8,10],keys={};
+function terrain(){
+ world=Array.from({length:H},()=>Array(W).fill(-1));
+ let heights=[];
+ for(let x=0;x<W;x++){let h=23+Math.round(Math.sin(x*.17)*2+Math.sin(x*.047)*3);heights[x]=h;
+  for(let y=h;y<H;y++) world[y][x]=y===h?0:y<h+4?1:2;
+  if(x%13===4){for(let y=h-1;y>=h-4;y--)if(y>=0)world[y][x]=4;world[h-1][x]=3;world[h-2][x]=3;world[h-3][x]=3;world[h-4][x]=3;world[h-5][x]=4;world[h-6][x]=4;}
+ }
+}
+function buildBar(){hotbar.innerHTML='';blocks.forEach((b,i)=>{let d=document.createElement('div');d.className='slot'+(i===selected?' active':'');d.innerHTML=`<span class="swatch" style="background:${b.color}"></span>${i+1}. ${b.name} <b>${inventory[i]}</b>`;d.onclick=()=>{selected=i;buildBar()};hotbar.appendChild(d)})}
+function solid(tx,ty){return tx<0||tx>=W||ty>=H||(ty>=0&&world[ty][tx]!==-1)}
+function collide(x,y,w,h){let l=Math.floor(x/TS),r=Math.floor((x+w-1)/TS),t=Math.floor(y/TS),b=Math.floor((y+h-1)/TS);for(let yy=t;yy<=b;yy++)for(let xx=l;xx<=r;xx++)if(solid(xx,yy))return true;return false}
+function reset(){terrain();player={x:8*TS,y:12*TS,vx:0,vy:0,w:19,h:27,onGround:false};inventory=[12,30,12,8,10];selected=0;buildBar()}
+function drawBlock(x,y,id){let px=x*TS-camX,py=y*TS-camY,b=blocks[id];ctx.fillStyle=b.color;ctx.fillRect(px,py,TS,TS);ctx.fillStyle='#ffffff18';ctx.fillRect(px,py,TS,5);ctx.fillStyle=b.edge;ctx.fillRect(px,py+TS-4,TS,4);ctx.fillRect(px+TS-4,py,4,TS);if(id===0){ctx.fillStyle='#78c94c';ctx.fillRect(px,py,TS,7)}}
+function frame(){
+ let left=keys.a||keys.arrowleft,right=keys.d||keys.arrowright;
+ player.vx=(right?3.3:0)-(left?3.3:0);player.vy=Math.min(player.vy+.55,12);
+ if((keys.w||keys[' ']||keys.arrowup)&&player.onGround){player.vy=-10;player.onGround=false}
+ let nx=player.x+player.vx;if(!collide(nx,player.y,player.w,player.h))player.x=nx;
+ let ny=player.y+player.vy;player.onGround=false;
+ if(!collide(player.x,ny,player.w,player.h))player.y=ny;else{if(player.vy>0)player.onGround=true;player.vy=0}
+ if(player.y>H*TS){player.x=8*TS;player.y=5*TS;player.vy=0}
+ camX=Math.max(0,Math.min(W*TS-canvas.width,player.x-canvas.width/2));
+ camY=Math.max(0,Math.min(H*TS-canvas.height,player.y-canvas.height/2));
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ let sky=ctx.createLinearGradient(0,0,0,canvas.height);sky.addColorStop(0,'#72caff');sky.addColorStop(1,'#d9f5ff');ctx.fillStyle=sky;ctx.fillRect(0,0,canvas.width,canvas.height);
+ ctx.fillStyle='#fff5a8';ctx.beginPath();ctx.arc(790-camX*.08,85,30,0,Math.PI*2);ctx.fill();
+ let x0=Math.floor(camX/TS),x1=Math.min(W,x0+34),y0=Math.floor(camY/TS),y1=Math.min(H,y0+21);
+ for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)if(world[y][x]!==-1)drawBlock(x,y,world[y][x]);
+ // player
+ let px=player.x-camX,py=player.y-camY;ctx.fillStyle='#f1c27d';ctx.fillRect(px+3,py,13,12);ctx.fillStyle='#2563eb';ctx.fillRect(px+1,py+12,17,12);ctx.fillStyle='#263238';ctx.fillRect(px+4,py+4,3,3);ctx.fillRect(px+12,py+4,3,3);ctx.fillStyle='#1e293b';ctx.fillRect(px+2,py+24,7,3);ctx.fillRect(px+11,py+24,7,3);
+ ctx.fillStyle='#14202bcc';ctx.fillRect(12,12,190,34);ctx.fillStyle='white';ctx.font='14px system-ui';ctx.fillText('BLOCK WORLD  •  '+Math.floor(player.x/TS)+', '+Math.floor(player.y/TS),22,34);
+ requestAnimationFrame(frame)
+}
+function pointer(e){let r=canvas.getBoundingClientRect();return {x:Math.floor((e.clientX-r.left)*canvas.width/r.width+camX),y:Math.floor((e.clientY-r.top)*canvas.height/r.height+camY)}}
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('mousedown',e=>{let p=pointer(e),tx=Math.floor(p.x/TS),ty=Math.floor(p.y/TS);if(tx<0||tx>=W||ty<0||ty>=H)return;
+ if(e.button===0){if(world[ty][tx]!==-1){let id=world[ty][tx];world[ty][tx]=-1;inventory[id]++}}
+ if(e.button===2&&inventory[selected]>0&&world[ty][tx]===-1){let bx=tx*TS,by=ty*TS;if(!(bx<player.x+player.w&&bx+TS>player.x&&by<player.y+player.h&&by+TS>player.y)){world[ty][tx]=selected;inventory[selected]--}}
+ buildBar();
+});
+window.addEventListener('keydown',e=>{let k=e.key.toLowerCase();keys[k]=true;if('12345'.includes(e.key)){selected=Number(e.key)-1;buildBar()}if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault()});
+window.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.getElementById('newWorld').onclick=reset;
+document.getElementById('save').onclick=()=>{localStorage.setItem('blockWorldSave',JSON.stringify({world,player,inventory,selected}));alert('Đã lưu thế giới!')};
+document.getElementById('load').onclick=()=>{let s=localStorage.getItem('blockWorldSave');if(!s){alert('Chưa có bản lưu.');return}try{let d=JSON.parse(s);world=d.world;player=d.player;inventory=d.inventory;selected=d.selected;buildBar()}catch{alert('Không thể tải bản lưu.')}};
+reset();requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
