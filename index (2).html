@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Câu cá đêm</title>
+<meta name="claude:search" content="Trò chơi câu cá đêm bằng canvas, chạy trên trình duyệt, giao diện tiếng Việt. Giữ chuột hoặc phím Space để kéo dây, thả ra để dây chìm, di chuyển để chọn chỗ thả câu. Bắt cá trong 60 giây dưới ánh đèn lồng, kỷ lục được lưu trên máy.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #eef2f7; --ink: #14213d; --muted: #55657f; --chip: #dfe6f0;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0b1220; --ink: #e6edf7; --muted: #92a2ba; --chip: #17233a; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --bg: #0b1220; --ink: #e6edf7; --muted: #92a2ba; --chip: #17233a; color-scheme: dark; }
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+  background: var(--bg); color: var(--ink);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 16px;
+}
+.wrap { width: min(100%, 800px, calc((100vh - 200px) * 1.6)); width: min(100%, 800px, calc((100dvh - 200px) * 1.6)); display: flex; flex-direction: column; gap: 10px; }
+.hud { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.stat { background: var(--chip); border-radius: 12px; padding: 8px 12px; font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+.stat b { font-size: 19px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.stage { position: relative; }
+canvas { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 18px 50px rgba(5, 10, 25, .35); touch-action: none; cursor: pointer; }
+.overlay { position: absolute; inset: 0; border-radius: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; background: rgba(6, 10, 20, .72); color: #eef3fb; }
+.overlay[hidden] { display: none; }
+.overlay h1 { margin: 0; font-size: clamp(26px, 5vw, 38px); font-weight: 800; }
+.overlay p { margin: 0; max-width: 460px; font-size: 15px; line-height: 1.6; color: #c3cfe2; }
+button { font: inherit; font-weight: 700; font-size: 16px; padding: 12px 28px; border: 0; border-radius: 12px; background: #ffb547; color: #1a1205; cursor: pointer; }
+button:hover { filter: brightness(1.06); }
+button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.tension { height: 12px; border-radius: 99px; background: var(--chip); overflow: hidden; opacity: 0; transition: opacity .2s; }
+.tension.on { opacity: 1; }
+.tension i { display: block; height: 100%; width: 0; }
+.hint { margin: 0; min-height: 20px; font-size: 14px; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hud">
+    <div class="stat">Thời gian <b id="time">60</b></div>
+    <div class="stat">Điểm <b id="score">0</b></div>
+    <div class="stat">Số cá <b id="count">0</b></div>
+    <div class="stat">Kỷ lục <b id="best">0</b></div>
+  </div>
+  <div class="stage">
+    <canvas id="game" width="800" height="500" role="img" aria-label="Hồ đêm, người câu đứng trên bến dưới ánh đèn lồng"></canvas>
+    <div class="overlay" id="menu">
+      <h1>Câu cá đêm</h1>
+      <p>Di chuyển chuột hoặc ngón tay để chọn chỗ thả câu. Giữ chuột để kéo dây lên, thả ra để dây chìm xuống. Khi cá cắn, giữ vừa phải để thanh lực nằm trong vùng an toàn. Cá giật mạnh thì thả ra. Chế độ khó: cá bơi nhanh hơn, cắn ít hơn và đổi hướng bất thường. Bạn có 60 giây.</p>
+      <button id="start">Bắt đầu</button>
+    </div>
+    <div class="overlay" id="over" hidden>
+      <h1>Hết giờ</h1>
+      <p id="final"></p>
+      <button id="again">Chơi lại</button>
+    </div>
+  </div>
+  <div class="tension" id="tension"><i id="tfill"></i></div>
+  <p class="hint" id="hint"></p>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('game'), ctx = cv.getContext('2d');
+const W = 800, H = 500, SY = 150, MAXD = H - SY - 30, KEY = 'cau-ca-dem-best';
+const dpr = Math.min(window.devicePixelRatio || 1, 2);
+cv.width = W * dpr; cv.height = H * dpr; ctx.scale(dpr, dpr);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const KINDS = [
+  { v: 1, size: .75, c: '#9fd3c7', spd: 65, bite: .5, pull: .25, p: .42 },
+  { v: 3, size: 1.1, c: '#f4a261', spd: 50, bite: .35, pull: .5, p: .30 },
+  { v: 5, size: 1.5, c: '#8ab17d', spd: 36, bite: .25, pull: .85, p: .18 },
+  { v: 10, size: .85, c: '#ffd166', spd: 110, bite: .15, pull: .6, p: .10, gold: true },
+];
+let fishes = [], texts = [], best = 0;
+try { best = Number(localStorage.getItem(KEY)) || 0; } catch (_) {}
+const hook = { x: 520, tx: 520, d: 0, pHeld: false, kHeld: false, fish: null, tension: 0, run: false, runT: 1, auto: false };
+const keys = { l: false, r: false };
+let S = { phase: 'menu', t: 60, score: 0, catches: 0 };
+const STARS = Array.from({ length: 36 }, (_, i) => [(i * 197) % W, (i * 83) % (SY - 30) + 4]);
+
+function pickKind() {
+  let r = Math.random();
+  for (const k of KINDS) if ((r -= k.p) < 0) return k;
+  return KINDS[0];
+}
+function spawnFish() {
+  const y = SY + 40 + Math.random() * (H - SY - 70);
+  fishes.push({ k: pickKind(), x: 40 + Math.random() * (W - 80), y, by: y, dir: Math.random() < .5 ? -1 : 1, ph: Math.random() * 6.28 });
+}
+function addText(x, y, s, c) { texts.push({ x, y, s, c, t: 0 }); }
+
+function startGame() {
+  S = { phase: 'play', t: 60, score: 0, catches: 0 };
+  fishes = [];
+  for (let i = 0; i < 9; i++) spawnFish();
+  Object.assign(hook, { d: 0, x: 520, tx: 520, fish: null, tension: 0, run: false, runT: 1, auto: false });
+  texts = [];
+  $('menu').hidden = true; $('over').hidden = true;
+}
+function endGame() {
+  S.phase = 'over';
+  if (hook.fish) { hook.fish.by = SY + hook.d + 8; hook.fish = null; }
+  Object.assign(hook, { tension: 0, run: false, auto: false });
+  const record = S.score > best;
+  if (record) { best = S.score; try { localStorage.setItem(KEY, String(best)); } catch (_) {} }
+  $('final').textContent = `Bạn bắt được ${S.catches} con cá, tổng cộng ${S.score} điểm.` + (record ? ' Đây là kỷ lục mới!' : '');
+  $('over').hidden = false;
+}
+
+function step(dt) {
+  if (keys.l) hook.tx -= 320 * dt;
+  if (keys.r) hook.tx += 320 * dt;
+  hook.tx = clamp(hook.tx, 250, 770);
+  hook.x += (hook.tx - hook.x) * Math.min(1, dt * 10);
+  const held = hook.pHeld || hook.kHeld;
+  const f = hook.fish;
+  if (f) {
+    hook.runT -= dt;
+    if (hook.runT <= 0) {
+      hook.run = !hook.run;
+      hook.runT = hook.run ? .7 + Math.random() * .8 : 1 + Math.random() * 1.4;
+    }
+    let v = 0;
+    if (held) v -= 110;
+    if (hook.run) v += 130 * f.k.pull;
+    hook.d = clamp(hook.d + v * dt, 0, MAXD);
+    if (hook.run) hook.tension += (.4 + .55 * f.k.pull) * dt;
+    hook.tension = clamp(hook.tension + (held ? .25 : -.3) * dt, 0, 1);
+    if (hook.d <= 0) {
+      S.score += f.k.v; S.catches++;
+      addText(hook.x, SY - 12, '+' + f.k.v, f.k.gold ? '#ffd166' : '#dfeaff');
+      fishes.splice(fishes.indexOf(f), 1);
+      spawnFish();
+      Object.assign(hook, { fish: null, tension: 0, run: false });
+    } else if (hook.tension >= 1) {
+      f.dir = -f.dir;
+      f.by = SY + hook.d + 8;
+      addText(hook.x, SY + hook.d - 12, 'Đứt dây!', '#ef6f6c');
+      Object.assign(hook, { fish: null, tension: 0, run: false, auto: true });
+    }
+  } else if (hook.auto) {
+    hook.d -= 220 * dt;
+    if (hook.d <= 0) { hook.d = 0; hook.auto = false; }
+  } else {
+    hook.d = clamp(hook.d + (held ? -110 : 120) * dt, 0, MAXD);
+    if (hook.d > 0) {
+      for (const g of fishes) {
+        if (Math.hypot(g.x - hook.x, g.y - (SY + hook.d)) < 18 && Math.random() < g.k.bite * dt) {
+          Object.assign(hook, { fish: g, run: false, runT: 1, tension: 0 });
+          break;
+        }
+      }
+    }
+  }
+}
+
+function updateFish(dt, now) {
+  const hy = SY + hook.d;
+  for (const f of fishes) {
+    if (f === hook.fish) { f.x = hook.x; f.y = hy + 8; continue; }
+    const boost = hook.fish ? 2.2 : 1;
+    if (Math.random() < .4 * boost * dt) f.dir = -f.dir;
+    if (hook.fish) f.by = clamp(f.by + (Math.random() - .5) * 90 * dt, SY + 40, H - 30);
+    f.x += f.dir * f.k.spd * boost * dt;
+    if (f.x < 30) { f.x = 30; f.dir = 1; }
+    if (f.x > W - 30) { f.x = W - 30; f.dir = -1; }
+    if (S.phase === 'play' && hook.d > 0 && !hook.fish) {
+      const dx = hook.x - f.x, dy = hy - f.by;
+      if (Math.abs(dx) < 140 && Math.abs(dy) < 120) {
+        f.x += Math.sign(dx) * f.k.spd * .5 * dt;
+        f.dir = Math.sign(dx) || f.dir;
+        f.by = clamp(f.by + Math.sign(dy) * 14 * dt, SY + 40, H - 30);
+      }
+    }
+    f.y = f.by + Math.sin(now / 500 + f.ph) * 5;
+  }
+}
+
+function update(dt, now) {
+  if (S.phase === 'play') {
+    S.t = Math.max(0, S.t - dt);
+    step(dt);
+    if (S.t <= 0) endGame();
+  }
+  updateFish(dt, now);
+  for (const t of texts) t.t += dt;
+  texts = texts.filter(t => t.t < 1.2);
+}
+
+const PAL = { 1: ['#5f8f85', '#9fd3c7', '#e9f5ef'], 3: ['#a84a2e', '#f4a261', '#ffe1b8'], 5: ['#2f4a33', '#8ab17d', '#dfe9c8'], 10: ['#c98a00', '#ffd166', '#fff3c4'] };
+const DIM = { 1: [17, 11], 3: [22, 12], 5: [26, 8], 10: [18, 10] };
+
+function drawAngler() {
+  const bend = hook.fish ? 14 + hook.tension * 26 : 6;
+  ctx.fillStyle = '#8a3b2a'; ctx.fillRect(80, 110, 18, 14);
+  ctx.fillStyle = '#6b2b1f'; ctx.fillRect(80, 110, 18, 3);
+  ctx.fillStyle = '#c9a66b'; ctx.fillRect(86, 107, 6, 3);
+  ctx.fillStyle = '#2b2f3a'; ctx.fillRect(106, 112, 9, 12); ctx.fillRect(117, 112, 9, 12);
+  ctx.fillStyle = '#1a1410'; ctx.fillRect(104, 121, 11, 4); ctx.fillRect(116, 121, 11, 4);
+  ctx.fillStyle = '#2f5d8a'; ctx.fillRect(102, 66, 30, 50);
+  ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(102, 66, 8, 50);
+  ctx.fillStyle = '#e7b98f'; ctx.beginPath(); ctx.moveTo(111, 66); ctx.lineTo(123, 66); ctx.lineTo(117, 74); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#244a6e'; ctx.fillRect(106, 82, 9, 8);
+  ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.lineWidth = .8; ctx.strokeRect(106.5, 82.5, 8, 7);
+  ctx.fillStyle = '#5a3e2b'; ctx.fillRect(102, 109, 30, 3);
+  ctx.fillStyle = '#c9a66b'; ctx.fillRect(115, 108, 4, 5);
+  ctx.fillStyle = '#e7b98f';
+  ctx.beginPath(); ctx.arc(117, 57, 9.5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(108, 58, 2.2, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(220,120,100,.35)'; ctx.beginPath(); ctx.arc(122, 61, 2, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#1e140d'; ctx.beginPath(); ctx.arc(121, 55, 1.3, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#1e140d'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(119, 52.5); ctx.lineTo(123, 52); ctx.stroke();
+  ctx.beginPath(); ctx.arc(120, 62, 2, .2, 1.3); ctx.stroke();
+  ctx.fillStyle = '#d9b56d'; ctx.beginPath(); ctx.ellipse(117, 47, 17, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#c9a66b'; ctx.beginPath(); ctx.arc(117, 46, 8.5, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = '#8a3b2a'; ctx.fillRect(108.5, 43.5, 17, 2.5);
+  ctx.strokeStyle = '#2f5d8a'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(124, 72); ctx.lineTo(134, 86); ctx.stroke();
+  ctx.lineCap = 'butt';
+  ctx.fillStyle = '#e7b98f'; ctx.beginPath(); ctx.arc(134, 87, 3.5, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#2b1d14'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(134, 85); ctx.quadraticCurveTo(230, 40 + bend, 300, 26); ctx.stroke();
+  ctx.strokeStyle = '#5a3e2b'; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(134, 85); ctx.lineTo(141, 81); ctx.stroke();
+  ctx.fillStyle = '#9aa3ad'; ctx.beginPath(); ctx.arc(141, 81, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#3b434c'; ctx.beginPath(); ctx.arc(141, 81, 1.6, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffb547'; ctx.beginPath(); ctx.arc(300, 26, 1.8, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawFish(f) {
+  const k = f.k, [L, Hh] = DIM[k.v], [back, mid, belly] = PAL[k.v];
+  const wig = f === hook.fish ? Math.sin(performance.now() / 60) * .12 : 0;
+  ctx.save();
+  ctx.globalAlpha = .45 + .55 * (1 - Math.min(1, Math.abs(f.x - 206) / 420));
+  ctx.translate(f.x, f.y);
+  ctx.scale(f.dir * k.size, k.size);
+  ctx.rotate(wig);
+  if (k.gold) { ctx.shadowColor = 'rgba(255,209,102,.9)'; ctx.shadowBlur = 16; }
+  ctx.fillStyle = mid;
+  ctx.beginPath(); ctx.moveTo(-L + 4, 0); ctx.lineTo(-L - 9, -Hh * .9); ctx.lineTo(-L - 5, 0); ctx.lineTo(-L - 9, Hh * .9); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(10,20,30,.35)';
+  ctx.beginPath(); ctx.moveTo(-L * .3, -Hh + 2); ctx.quadraticCurveTo(L * .1, -Hh - 7, L * .4, -Hh + 2); ctx.closePath(); ctx.fill();
+  const g = ctx.createLinearGradient(0, -Hh, 0, Hh);
+  g.addColorStop(0, back); g.addColorStop(.55, mid); g.addColorStop(1, belly);
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.ellipse(0, 0, L, Hh, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0;
+  if (k.v === 1 || k.v === 3) {
+    ctx.strokeStyle = 'rgba(0,0,0,.2)'; ctx.lineWidth = .7;
+    for (let x = -L + 6; x < L - 8; x += 5) for (let y = -Hh + 4; y < Hh - 2; y += 4) {
+      ctx.beginPath(); ctx.arc(x + (y % 8 ? 2.5 : 0), y, 2.2, .3, Math.PI - .3); ctx.stroke();
+    }
+  }
+  if (k.v === 5) {
+    ctx.fillStyle = 'rgba(12,22,16,.5)';
+    for (const x of [-16, -8, 0, 8]) { ctx.beginPath(); ctx.ellipse(x, 0, 2, Hh * .8, .15, 0, Math.PI * 2); ctx.fill(); }
+  }
+  if (k.gold) { ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.beginPath(); ctx.ellipse(-2, -Hh * .45, L * .45, 2, -.08, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = 'rgba(10,20,30,.3)';
+  ctx.beginPath(); ctx.ellipse(4, 4, 5, 2.4, .5, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = .9;
+  ctx.beginPath(); ctx.arc(L - 9, 0, Hh * .65, -1.1, 1.1); ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,.4)'; ctx.lineWidth = .8;
+  ctx.beginPath(); ctx.moveTo(L - 2, 2.5); ctx.lineTo(L, 1.5); ctx.stroke();
+  ctx.fillStyle = '#f5f8ff'; ctx.beginPath(); ctx.arc(L - 6, -2, 3, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#0b1220'; ctx.beginPath(); ctx.arc(L - 5.4, -2, 1.7, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(L - 4.8, -2.8, .6, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function draw(now) {
+  ctx.clearRect(0, 0, W, H);
+  let g = ctx.createLinearGradient(0, 0, 0, SY);
+  g.addColorStop(0, '#080e1d'); g.addColorStop(1, '#1b2a4a');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, SY);
+  ctx.fillStyle = 'rgba(255,255,255,.55)';
+  for (const [x, y] of STARS) ctx.fillRect(x, y, 1.6, 1.6);
+  ctx.fillStyle = 'rgba(220,232,255,.10)'; ctx.beginPath(); ctx.arc(680, 62, 52, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#e4ecfb'; ctx.beginPath(); ctx.arc(680, 62, 24, 0, Math.PI * 2); ctx.fill();
+
+  g = ctx.createLinearGradient(0, SY, 0, H);
+  g.addColorStop(0, '#15405a'); g.addColorStop(1, '#06141f');
+  ctx.fillStyle = g; ctx.fillRect(0, SY, W, H - SY);
+
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 7; i++) {
+    const y = SY + 18 + i * 46;
+    ctx.strokeStyle = `rgba(190,220,240,${0.10 + (i % 3) * 0.03})`;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 16) {
+      const yy = y + Math.sin(x / 38 + now / 700 + i) * (reduceMotion ? 0 : 2.5);
+      if (x === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+    }
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.moveTo(0, SY); ctx.lineTo(W, SY); ctx.stroke();
+
+  ctx.save(); ctx.translate(206, SY); ctx.scale(1, .32);
+  g = ctx.createRadialGradient(0, 0, 0, 0, 0, 260);
+  g.addColorStop(0, 'rgba(255,181,71,.38)'); g.addColorStop(1, 'rgba(255,181,71,0)');
+  ctx.fillStyle = g; ctx.fillRect(-260, -260, 520, 520); ctx.restore();
+
+  ctx.fillStyle = '#4a3323'; ctx.fillRect(0, 124, 240, 10);
+  ctx.fillStyle = '#6b4a31'; ctx.fillRect(0, 124, 240, 3);
+  ctx.fillRect(24, 134, 8, 22); ctx.fillRect(196, 134, 8, 22);
+
+  g = ctx.createRadialGradient(206, 96, 0, 206, 96, 70);
+  g.addColorStop(0, 'rgba(255,181,71,.35)'); g.addColorStop(1, 'rgba(255,181,71,0)');
+  ctx.fillStyle = g; ctx.fillRect(136, 26, 140, 140);
+  ctx.fillStyle = '#2a1d14'; ctx.fillRect(203, 104, 6, 20);
+  ctx.fillStyle = '#ffb547'; ctx.fillRect(198, 86, 16, 18);
+
+  drawAngler();
+
+  const hy = SY + hook.d;
+  ctx.strokeStyle = 'rgba(230,238,250,.7)'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(300, 26);
+  ctx.quadraticCurveTo((300 + hook.x) / 2, (26 + hy) / 2 + 25, hook.x, hy);
+  ctx.stroke();
+  ctx.strokeStyle = '#e6edf7'; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.arc(hook.x, hy, 4, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = '#ff7b54'; ctx.beginPath(); ctx.arc(hook.x, hy + 9, 3, 0, Math.PI * 2); ctx.fill();
+
+  for (const f of fishes) drawFish(f);
+
+  ctx.textAlign = 'center';
+  ctx.font = '700 18px "Be Vietnam Pro", system-ui, sans-serif';
+  for (const t of texts) {
+    ctx.globalAlpha = Math.max(0, 1 - t.t / 1.2);
+    ctx.fillStyle = t.c;
+    ctx.fillText(t.s, t.x, t.y - t.t * 40);
+  }
+  ctx.globalAlpha = 1;
+}
+
+const el = { time: $('time'), score: $('score'), count: $('count'), best: $('best'), tension: $('tension'), tfill: $('tfill'), hint: $('hint') };
+function hud() {
+  el.time.textContent = Math.ceil(S.t);
+  el.score.textContent = S.score;
+  el.count.textContent = S.catches;
+  el.best.textContent = best;
+  el.tension.classList.toggle('on', !!hook.fish);
+  el.tfill.style.width = (hook.tension * 100).toFixed(1) + '%';
+  el.tfill.style.background = hook.tension < .6 ? '#7fd6a4' : hook.tension < .85 ? '#ffd166' : '#ef6f6c';
+  el.hint.textContent = hook.fish
+    ? 'Cá đang cắn! Giữ để kéo, thả ra khi cá giật mạnh.'
+    : S.phase === 'play' ? 'Giữ chuột (hoặc chạm giữ) để kéo dây · Space hoặc mũi tên để chỉnh vị trí' : '';
+}
+
+const toX = e => { const r = cv.getBoundingClientRect(); return clamp((e.clientX - r.left) / r.width * W, 250, 770); };
+cv.addEventListener('pointerdown', e => {
+  if (S.phase !== 'play') return;
+  cv.setPointerCapture(e.pointerId);
+  hook.tx = toX(e); hook.pHeld = true;
+});
+cv.addEventListener('pointermove', e => { if (S.phase === 'play') hook.tx = toX(e); });
+const letGo = () => { hook.pHeld = false; };
+cv.addEventListener('pointerup', letGo);
+cv.addEventListener('pointercancel', letGo);
+
+addEventListener('keydown', e => {
+  if (e.code === 'Space' && S.phase === 'play') { hook.kHeld = true; e.preventDefault(); }
+  if (e.code === 'ArrowLeft') { keys.l = true; e.preventDefault(); }
+  if (e.code === 'ArrowRight') { keys.r = true; e.preventDefault(); }
+});
+addEventListener('keyup', e => {
+  if (e.code === 'Space') hook.kHeld = false;
+  if (e.code === 'ArrowLeft') keys.l = false;
+  if (e.code === 'ArrowRight') keys.r = false;
+});
+addEventListener('blur', () => { hook.kHeld = false; hook.pHeld = false; keys.l = keys.r = false; });
+
+$('start').onclick = startGame;
+$('again').onclick = startGame;
+
+for (let i = 0; i < 9; i++) spawnFish();
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000);
+  last = now;
+  update(dt, now);
+  draw(now);
+  hud();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
